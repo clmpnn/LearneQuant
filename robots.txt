@@ -1,0 +1,5 @@
+# The Quant Curriculum
+User-agent: *
+Allow: /
+
+Sitemap: https://clmpnn.github.io/LearneQuant/sitemap.xml
