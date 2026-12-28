@@ -289,8 +289,10 @@ body{
 }
 #qr-root .lf-b:hover{ background: var(--surface-2); color: var(--ink); }
 #qr-root .lf-b.pri{ background: var(--accent); border-color: var(--accent); color: #fff; }
-:root[data-theme="dark"] #qr-root .lf-b.pri,
-:root:not([data-theme="light"]) #qr-root .lf-b.pri{ color: #171205; }
+:root[data-theme="dark"] #qr-root .lf-b.pri{ color: #171205; }
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]) #qr-root .lf-b.pri{ color: #171205; }
+}
 #qr-root .lf-b.pri:hover{ background: var(--accent-hi); border-color: var(--accent-hi); }
 
 /* grade buttons reuse the study system's four-way scale */
