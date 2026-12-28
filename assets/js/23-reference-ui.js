@@ -1244,15 +1244,18 @@
   function rollSd(x, n) {
     var T = x.length, o = nanArr(T);
     n = Math.max(2, Math.round(n));
-    var s = 0, s2 = 0, cnt = 0;
+    /* Keeps the mean and the sum of squared distances from it (Welford). The shorter
+       formula, mean of squares minus square of mean, subtracts two almost equal
+       numbers when a series hardly moves, and little more than rounding is left. */
+    var mean = 0, sq = 0, cnt = 0;
     for (var t = 0; t < T; t++) {
-      var v = x[t];
-      if (v === v) { s += v; s2 += v * v; cnt++; }
-      if (t >= n) { var old = x[t - n]; if (old === old) { s -= old; s2 -= old * old; cnt--; } }
-      if (t >= n - 1 && cnt === n) {
-        var m = s / n, va = (s2 / n) - m * m;
-        o[t] = va > 0 ? Math.sqrt(va * n / (n - 1)) : 0;
+      var v = x[t], old = t >= n ? x[t - n] : NaNv, d;
+      if (old === old) {
+        cnt--; d = old - mean;
+        if (cnt) { mean -= d / cnt; sq -= d * (old - mean); } else { mean = 0; sq = 0; }
       }
+      if (v === v) { cnt++; d = v - mean; mean += d / cnt; sq += d * (v - mean); }
+      if (t >= n - 1 && cnt === n) o[t] = sq > 0 ? Math.sqrt(sq / (n - 1)) : 0;
     }
     return o;
   }
@@ -1370,10 +1373,13 @@
   }
   function zscore(x, n) {
     var m = rollMean(x, n), s = rollSd(x, n), T = x.length, o = nanArr(T);
+    var square = rollMean(mapArr(x, function (v) { return v * v; }), n);
     for (var t = 0; t < T; t++) {
       var sd = s[t];
-      if (sd === sd && sd > 1e-12 && x[t] === x[t] && m[t] === m[t]) o[t] = (x[t] - m[t]) / sd;
-      else if (sd === sd && x[t] === x[t] && m[t] === m[t]) o[t] = 0;
+      if (sd !== sd || x[t] !== x[t] || m[t] !== m[t]) continue;
+      // In a window that hardly moves, sd is only rounding noise, and dividing by it
+      // would turn that noise into a full-size signal.
+      o[t] = sd > Math.max(1e-12, 1e-6 * Math.sqrt(square[t])) ? (x[t] - m[t]) / sd : 0;
     }
     return o;
   }
@@ -2262,12 +2268,13 @@
         if (stopPct > 0) {
           if (prevW[i] !== 0 && entryPx[i] > 0) {
             var move = Math.log(P.close[i][obs] / entryPx[i]) * Math.sign(prevW[i]);
-            if (move < -stopPct) stopped[i] = 1;
+            if (move < -stopPct) stopped[i] = Math.sign(prevW[i]);
           }
-          if (stopped[i]) {
-            if (want === 0 || Math.sign(want) !== Math.sign(prevW[i])) stopped[i] = 0;
-            else want = 0;
-          }
+          // Remember the side that was closed, and stay out until the signal goes flat
+          // or turns around. Comparing with the position held would let it back in on
+          // the next bar, because by then that position is zero.
+          if (stopped[i] && Math.sign(want) !== stopped[i]) stopped[i] = 0;
+          if (stopped[i]) want = 0;
         }
 
         want *= throttle;
@@ -2713,6 +2720,8 @@
       tdf: 0, jumpLam: 0, jumpSize: 6, garch: false, garchA: 0.08, garchB: 0.9, regimeMult: 2.6
     }
   };
+
+  E.DEFAULT_CFG = DEFAULT_CFG;      // tools/test_export.py starts from it
 
   function clone(o) { return JSON.parse(JSON.stringify(o)); }
   var cfg = null;
@@ -3205,35 +3214,38 @@
     switch (node.n) {
       case "num": return String(node.v);
       case "neg": return "(-" + b(node.a) + ")";
-      case "not": return "(1.0 - _bool(" + b(node.a) + "))";
+      case "not": return "no(" + b(node.a) + ")";
       case "var": {
         var v = node.v;
         if (v === "pi") return "np.pi";
         if (v === "e") return "np.e";
         if (["close", "open", "high", "low", "volume", "vwap", "returns", "cap"].indexOf(v) >= 0) return "D['" + v + "']";
         if (v === "price") return "D['close']";
+        if (v === "t" || v === "bar") return "bar(D)";
         var m = /^adv(\d+)$/.exec(v);
         if (m) return "adv(D, " + m[1] + ")";
         return "D['" + v + "']";
       }
       case "bin": {
         var o = node.o, L = b(node.l), R = b(node.r);
-        if (o === "^") return "signed_pow_raw(" + L + ", " + R + ")";
-        if (o === "&&") return "(_bool(" + L + ") * _bool(" + R + "))";
-        if (o === "||") return "np.maximum(_bool(" + L + "), _bool(" + R + "))";
+        if (o === "^") return "power(" + L + ", " + R + ")";
+        if (o === "&&") return "both(" + L + ", " + R + ")";
+        if (o === "||") return "either(" + L + ", " + R + ")";
         if ([">", "<", ">=", "<=", "==", "!="].indexOf(o) >= 0)
-          return "((" + L + ") " + (o === "!=" ? "!=" : o) + " (" + R + ")).astype(float)";
+          return "compare(" + L + ", '" + o + "', " + R + ")";
         if (o === "/") return "safe_div(" + L + ", " + R + ")";
         return "((" + L + ") " + o + " (" + R + "))";
       }
-      case "if": return "np.where(_bool(" + b(node.c) + ") > 0, " + b(node.a) + ", " + b(node.b) + ")";
+      case "if": return "pick(" + b(node.c) + ", " + b(node.a) + ", " + b(node.b) + ")";
       case "call": {
         var f = node.f, a = node.a.map(b);
         var direct = {
-          abs: "np.abs", log: "np.log", exp: "np.exp", sqrt: "np.sqrt", sign: "np.sign", tanh: "np.tanh"
+          abs: "np.abs", exp: "np.exp", sign: "np.sign", tanh: "np.tanh",
+          sin: "np.sin", cos: "np.cos", floor: "np.floor"
         };
-        if (direct[f]) return direct[f] + "(" + a[0] + ")";
+        if (direct[f]) return direct[f] + "(_t(" + a[0] + "))";
         var map = {
+          log: "log", sqrt: "sqrt", round: "round_half_up", hold: "hold", fill: "fill",
           delay: "delay", lag: "delay", delta: "delta", diff: "delta",
           sum: "ts_sum", ts_sum: "ts_sum", mean: "sma", sma: "sma", ts_mean: "sma",
           ema: "ewma", ewm: "ewma", stddev: "stddev", std: "stddev", ts_std: "stddev",
@@ -3242,11 +3254,11 @@
           zscore: "zscore", z: "zscore", slope: "slope", rsi: "rsi", product: "ts_product",
           correlation: "correlation", corr: "correlation", covariance: "covariance", cov: "covariance",
           rank: "cs_rank", scale: "cs_scale", demean: "cs_demean", indneutralize: "cs_demean",
-          cs_zscore: "cs_zscore", signedpower: "signed_power", power: "signed_pow_raw",
-          clip: "clip3", min: "np.minimum", max: "np.maximum"
+          cs_zscore: "cs_zscore", signedpower: "signed_power", power: "power",
+          clip: "clip", min: "lower", max: "higher"
         };
         if (map[f]) return map[f] + "(" + a.join(", ") + ")";
-        return f + "(" + a.join(", ") + ")";
+        throw new Error(f + "() has no Python version yet");
       }
     }
     return "0.0";
@@ -3255,53 +3267,92 @@
   var PY_LIB = [
     "import numpy as np, pandas as pd",
     "",
-    "# ---- causal operators. Every window looks backwards only. ----",
-    "def _bool(x):    return (np.asarray(x, float) != 0).astype(float)",
-    "def safe_div(a, b):",
-    "    b = np.asarray(b, float)",
-    "    return np.where(np.abs(b) < 1e-12, np.nan, np.asarray(a, float) / np.where(np.abs(b) < 1e-12, 1.0, b))",
-    "def signed_pow_raw(a, b): return np.power(np.asarray(a, float), np.asarray(b, float))",
-    "def signed_power(a, p):   a = np.asarray(a, float); return np.sign(a) * np.abs(a) ** p",
-    "def clip3(x, lo, hi):     return np.clip(np.asarray(x, float), lo, hi)",
-    "def _df(x, like):         return x if isinstance(x, pd.DataFrame) else pd.DataFrame(np.broadcast_to(np.asarray(x, float), like.shape), index=like.index, columns=like.columns)",
+    "# Every value is a table: one row for each day, one column for each asset. _t makes",
+    "# one out of whatever it gets, so that two tables always line up.",
+    "_index = _columns = None",
+    "def _t(x):",
+    "    values = np.broadcast_to(np.asarray(x, float), (len(_index), len(_columns)))",
+    "    return pd.DataFrame(np.array(values), index=_index, columns=_columns)",
     "",
-    "def delay(x, d=1):        return pd.DataFrame(x).shift(int(d))",
-    "def delta(x, d=1):        return pd.DataFrame(x) - pd.DataFrame(x).shift(int(d))",
-    "def ts_sum(x, d=20):      return pd.DataFrame(x).rolling(int(d)).sum()",
-    "def sma(x, d=20):         return pd.DataFrame(x).rolling(int(d)).mean()",
-    "def ewma(x, d=20):        return pd.DataFrame(x).ewm(span=int(d), adjust=False).mean()",
-    "def stddev(x, d=20):      return pd.DataFrame(x).rolling(int(d)).std()",
-    "def ts_min(x, d=20):      return pd.DataFrame(x).rolling(int(d)).min()",
-    "def ts_max(x, d=20):      return pd.DataFrame(x).rolling(int(d)).max()",
-    "def ts_argmin(x, d=20):   return pd.DataFrame(x).rolling(int(d)).apply(lambda v: len(v)-1-int(np.argmin(v)), raw=True)",
-    "def ts_argmax(x, d=20):   return pd.DataFrame(x).rolling(int(d)).apply(lambda v: len(v)-1-int(np.argmax(v)), raw=True)",
-    "def ts_rank(x, d=20):     return pd.DataFrame(x).rolling(int(d)).apply(lambda v: (v <= v[-1]).sum()/len(v), raw=True)",
-    "def ts_product(x, d=5):   return np.exp(pd.DataFrame(np.log(pd.DataFrame(x))).rolling(int(d)).sum())",
+    "# ---- one value at a time. A missing input gives a missing result. ----",
+    "def _where_known(result, *inputs):",
+    "    missing = np.zeros((len(_index), len(_columns)), bool)",
+    "    for x in inputs: missing |= np.isnan(_t(x).to_numpy())",
+    "    result = np.asarray(result, float)",
+    "    return _t(np.where(missing | ~np.isfinite(result), np.nan, result))",
+    "def compare(a, op, b):",
+    "    x, y = _t(a).to_numpy(), _t(b).to_numpy()",
+    "    same = {'>': x > y, '<': x < y, '>=': x >= y, '<=': x <= y, '==': x == y, '!=': x != y}",
+    "    return _where_known(same[op], a, b)",
+    "def both(a, b):         return _where_known((_t(a) != 0) & (_t(b) != 0), a, b)",
+    "def either(a, b):       return _where_known((_t(a) != 0) | (_t(b) != 0), a, b)",
+    "def no(a):              return _where_known(_t(a) == 0, a)",
+    "def pick(c, a, b):      return _where_known(np.where(_t(c) != 0, _t(a), _t(b)), c)",
+    "def lower(a, b):        return _where_known(np.minimum(_t(a), _t(b)), a, b)",
+    "def higher(a, b):       return _where_known(np.maximum(_t(a), _t(b)), a, b)",
+    "def safe_div(a, b):",
+    "    b = _t(b); return _t(a) / b.where(b.abs() >= 1e-12)",
+    "def power(a, b):",
+    "    with np.errstate(all='ignore'): return _where_known(np.power(_t(a).to_numpy(), _t(b).to_numpy()), a, b)",
+    "def signed_power(a, p): a = _t(a); return np.sign(a) * a.abs() ** p",
+    "def log(x):             x = _t(x); return np.log(x.where(x > 0))",
+    "def sqrt(x):            x = _t(x); return np.sqrt(x.where(x >= 0))",
+    "def round_half_up(x):   return np.floor(_t(x) + 0.5)",
+    "def clip(x, lo, hi):    return _t(x).clip(lo, hi)",
+    "def fill(x, v=0):       return _t(x).fillna(v)",
+    "def hold(x):            return _t(x).replace(0, np.nan).ffill()",
+    "def bar(D):             return _t(np.arange(len(_index), dtype=float)[:, None])",
+    "",
+    "# ---- causal operators. Every window looks backwards only. ----",
+    "def delay(x, d=1):      return _t(x).shift(int(d))",
+    "def delta(x, d=1):      return _t(x) - _t(x).shift(int(d))",
+    "def ts_sum(x, d=20):    return _t(x).rolling(int(d)).sum()",
+    "def sma(x, d=20):       return _t(x).rolling(int(d)).mean()",
+    "def ewma(x, d=20):      return _t(x).ewm(span=int(d), adjust=False, ignore_na=True).mean()",
+    "def stddev(x, d=20):    return _t(x).rolling(int(d)).std()",
+    "def ts_min(x, d=20):    return _t(x).rolling(int(d)).min()",
+    "def ts_max(x, d=20):    return _t(x).rolling(int(d)).max()",
+    "def _window(x, d, f):   return _t(x).rolling(int(d)).apply(f, raw=True)",
+    "def ts_argmin(x, d=20): return _window(x, d, lambda v: len(v) - 1 - int(np.argmin(v)))",
+    "def ts_argmax(x, d=20): return _window(x, d, lambda v: len(v) - 1 - int(np.argmax(v)))",
+    "def ts_rank(x, d=20):   return _window(x, d, lambda v: ((v <= v[-1]).sum() - 1) / (len(v) - 1))",
+    "def ts_product(x, d=5): return np.exp(ts_sum(log(x), d))",
     "def decay_linear(x, d=10):",
-    "    w = np.arange(int(d), 0, -1.0); w /= w.sum()",
-    "    return pd.DataFrame(x).rolling(int(d)).apply(lambda v: float(np.dot(v, w)), raw=True)",
+    "    w = np.arange(1.0, int(d) + 1); w /= w.sum()          # the newest day counts most",
+    "    return _window(x, d, lambda v: float(np.dot(v, w)))",
     "def zscore(x, d=60):",
-    "    x = pd.DataFrame(x); m, s = x.rolling(int(d)).mean(), x.rolling(int(d)).std()",
-    "    return (x - m) / s.replace(0, np.nan)",
+    "    x = _t(x); m, s = sma(x, d), stddev(x, d)",
+    "    moves = s > np.maximum(1e-12, 1e-6 * np.sqrt(sma(x**2, d)))     # or it is only rounding noise",
+    "    return ((x - m) / s.where(moves)).mask(s.notna() & x.notna() & ~moves, 0.0)",
     "def slope(x, d=20):",
     "    j = np.arange(int(d)); jc = j - j.mean(); den = float((jc**2).sum())",
-    "    return pd.DataFrame(x).rolling(int(d)).apply(lambda v: float(np.dot(jc, v)/den), raw=True)",
+    "    return _window(x, d, lambda v: float(np.dot(jc, v) / den))",
     "def rsi(x, d=14):",
-    "    x = pd.DataFrame(x); df = x.diff()",
-    "    up, dn = df.clip(lower=0), (-df).clip(lower=0)",
-    "    mu, md = up.rolling(int(d)).mean(), dn.rolling(int(d)).mean()",
-    "    return 100 * mu / (mu + md).replace(0, np.nan)",
-    "def correlation(a, b, d=20): return pd.DataFrame(a).rolling(int(d)).corr(pd.DataFrame(b))",
-    "def covariance(a, b, d=20):  return pd.DataFrame(a).rolling(int(d)).cov(pd.DataFrame(b))",
-    "def adv(D, d):               return (D['volume'] * D['close']).rolling(int(d)).mean()",
+    "    change = _t(x).diff()",
+    "    up, down = sma(change.clip(lower=0), d), sma((-change).clip(lower=0), d)",
+    "    total = up + down",
+    "    return (100 * up / total.where(total > 1e-18)).where(~(total <= 1e-18), 50.0)",
+    "def covariance(a, b, d=20):",
+    "    return _t(a).rolling(int(d)).cov(_t(b))",
+    "def correlation(a, b, d=20):",
+    "    a, b = _t(a), _t(b); known = covariance(a, b, d).notna()",
+    "    flat = (a.rolling(int(d)).var() < 1e-18) | (b.rolling(int(d)).var() < 1e-18)",
+    "    return a.rolling(int(d)).corr(b).where(~flat, 0.0).where(known)",
+    "def adv(D, d):          return sma(D['volume'] * D['close'], d)",
     "",
     "# ---- cross-sectional: act across assets on one date ----",
-    "def cs_rank(x):    x = pd.DataFrame(x); return x.rank(axis=1, pct=True) if x.shape[1] > 1 else x*0 + 0.5",
-    "def cs_demean(x):  x = pd.DataFrame(x); return x.sub(x.mean(axis=1), axis=0)",
-    "def cs_zscore(x):  x = pd.DataFrame(x); return x.sub(x.mean(axis=1), axis=0).div(x.std(axis=1).replace(0, np.nan), axis=0)",
+    "def cs_rank(x):",
+    "    x = _t(x); n = x.notna().sum(axis=1)",
+    "    place = x.rank(axis=1, method='first').sub(1).div((n - 1).where(n > 1), axis=0)",
+    "    return place.mask(x.notna() & (n.to_numpy()[:, None] == 1), 0.5)",
+    "def cs_demean(x):       x = _t(x); return x.sub(x.mean(axis=1), axis=0)",
+    "def cs_zscore(x):",
+    "    x = _t(x); s = x.std(axis=1)",
+    "    z = cs_demean(x).div(s.where(s > 1e-12), axis=0)",
+    "    return z.mask(x.notna() & z.isna(), 0.0)",
     "def cs_scale(x, a=1.0):",
-    "    x = pd.DataFrame(x); s = x.abs().sum(axis=1).replace(0, np.nan)",
-    "    return a * x.div(s, axis=0)"
+    "    x = _t(x); s = x.abs().sum(axis=1)",
+    "    return (a * x).div(s.where(s >= 1e-12), axis=0).mask(x.notna() & (s.to_numpy()[:, None] < 1e-12), 0.0)"
   ].join("\n");
 
   function buildPython() {
@@ -3323,8 +3374,9 @@
     L.push("Costs:    " + c.spreadBps + "bp spread, " + c.impactBps + "bp impact, " + c.financeBps + "bp financing");
     L.push("Lag:      " + c.execLag + " bar" + (c.execLag === 1 ? "" : "s") + (c.execLag === 0 ? "   *** LOOKAHEAD — this reproduces a cheat, not a strategy ***" : ""));
     L.push("");
-    L.push("Reproduces the browser run exactly when given the same prices. Export the");
-    L.push("data alongside this file to check that it does, before trusting either.");
+    L.push("Gives the numbers of the browser when it reads the data file from the same page:");
+    L.push("    python strategy.py data.csv");
+    L.push("Check that it does before you trust either.");
     L.push('"""');
     L.push(PY_LIB);
     L.push("");
@@ -3333,7 +3385,9 @@
     L.push("# ---- the strategy -------------------------------------------------");
     L.push("def signal(D):");
     L.push('    """D is a dict of wide DataFrames: index = dates, columns = assets."""');
-    L.push("    return pd.DataFrame(" + pyExpr + ", index=D['close'].index, columns=D['close'].columns)");
+    L.push("    global _index, _columns");
+    L.push("    _index, _columns = D['close'].index, D['close'].columns");
+    L.push("    return _t(" + pyExpr + ")");
     L.push("");
     L.push("CFG = dict(");
     L.push("    shape=" + JSON.stringify(c.shape) + ", smooth=" + (c.smooth || 0) + ", z_win=" + (c.zWin || 252) + ",");
@@ -3350,7 +3404,7 @@
       "    sig = signal(D).astype(float)",
       "",
       "    if cfg['smooth'] and cfg['smooth'] > 1:",
-      "        sig = sig.ewm(span=int(cfg['smooth']), adjust=False).mean()",
+      "        sig = ewma(sig, cfg['smooth'])",
       "    if cfg['shape'] == 'sign':",
       "        sig = np.sign(sig)",
       "    elif cfg['shape'] == 'z':",
@@ -3380,12 +3434,24 @@
       "",
       "    equity, peak, throttle = 1.0, 1.0, 1.0",
       "    prev = np.zeros(close.shape[1])",
+      "    entry, stopped = np.zeros(close.shape[1]), np.zeros(close.shape[1])",
       "    out, gross_out, cost_out, turn_out = [], [], [], []",
       "    cs = ci = cf = 0.0",
-      "    W = w.to_numpy(); R = rets.to_numpy()",
+      "    W = w.to_numpy(); R = rets.to_numpy(); C = close.to_numpy()",
       "    for t in range(len(w)):",
-      "        want = np.nan_to_num(W[t]) * throttle",
+      "        want = np.nan_to_num(W[t])",
+      "        seen = C[max(0, t - int(cfg['exec_lag']))]      # the last close we are allowed to know",
+      "        if cfg['stop'] > 0:",
+      "            held = (prev != 0) & (entry > 0)",
+      "            move = np.log(seen / np.where(held, entry, seen)) * np.sign(prev)",
+      "            stopped = np.where(move < -cfg['stop'], np.sign(prev), stopped)",
+      "            # stay out until the signal goes flat or turns around",
+      "            stopped = np.where(np.sign(want) == stopped, stopped, 0.0)",
+      "            want = np.where(stopped != 0, 0.0, want)",
+      "        want = want * throttle",
       "        dw = want - prev",
+      "        opened = (np.abs(dw) > 1e-12) & (want != 0) & (np.sign(want) != np.sign(prev))",
+      "        entry = np.where(opened, seen, entry)",
       "        sc = cfg['spread'] * np.abs(dw).sum()",
       "        ic = cfg['impact'] * (np.abs(dw) ** 1.5).sum()",
       "        fc = cfg['finance'] / DAYS * np.abs(want).sum()",
@@ -3427,9 +3493,15 @@
       "    )",
       "",
       "",
-      "def load_wide_csv(path):",
-      '    """A date column plus one price column per asset."""',
-      "    df = pd.read_csv(path, parse_dates=[0], index_col=0).sort_index()",
+      "FIELDS = ['open', 'high', 'low', 'close', 'volume', 'vwap', 'cap']",
+      "",
+      "def load_csv(path):",
+      '    """The data file of The Forge, or a date column plus one price column per asset."""',
+      "    df = pd.read_csv(path, parse_dates=[0])",
+      "    if {'asset', *FIELDS} <= set(df):",
+      "        D = {f: df.pivot(index='date', columns='asset', values=f)[df['asset'].unique()] for f in FIELDS}",
+      "        return dict(D, returns=np.log(D['close'] / D['close'].shift(1)))",
+      "    df = df.set_index(df.columns[0]).sort_index()",
       "    return dict(close=df, open=df, high=df, low=df, vwap=df,",
       "                volume=pd.DataFrame(1e6, index=df.index, columns=df.columns),",
       "                returns=np.log(df / df.shift(1)),",
@@ -3439,9 +3511,9 @@
       "if __name__ == '__main__':",
       "    import sys",
       "    if len(sys.argv) < 2:",
-      "        raise SystemExit('usage: python strategy.py prices.csv   "
-        + "(export the data from the Forge to reproduce the browser numbers)')",
-      "    D = load_wide_csv(sys.argv[1])",
+      "        raise SystemExit('usage: python strategy.py data.csv   "
+        + "(download the data from The Forge to get the numbers of the browser)')",
+      "    D = load_csv(sys.argv[1])",
       "    res = backtest(D)",
       "    m = metrics(res, trials=" + Math.max(1, state.trials) + ")",
       "    for k, v in m.items():",
@@ -3450,14 +3522,18 @@
     return L.join("\n");
   }
 
+  /* One row for each day and asset, with everything a rule can read. Prices alone
+     are not enough: Alpha#101 needs the open, the high and the low as well. */
   function buildDataCSV() {
     var P = lastRun ? lastRun.panel : E.getPanel(cfg, userPanel);
-    var rows = ["date," + P.names.join(",")];
+    var fields = ["open", "high", "low", "close", "volume", "vwap", "cap"];
+    var rows = ["date,asset," + fields.join(",")];
     for (var t = 0; t < P.T; t++) {
       var d = new Date(P.dates[t] || (Date.UTC(2000, 0, 1) + t * 86400000));
-      var line2 = [isFinite(d.getTime()) ? d.toISOString().slice(0, 10) : String(t)];
-      for (var i = 0; i < P.N; i++) line2.push(P.close[i][t].toFixed(6));
-      rows.push(line2.join(","));
+      var day = isFinite(d.getTime()) ? d.toISOString().slice(0, 10) : String(t);
+      for (var i = 0; i < P.N; i++) {
+        rows.push(day + "," + P.names[i] + "," + fields.map(function (f) { return P[f][i][t]; }).join(","));
+      }
     }
     return rows.join("\n");
   }
@@ -3929,10 +4005,10 @@
     var body = '<div class="fg-exp">' +
       '<div class="fg-exprow"><button class="btn-plain" data-dl="py">Download strategy.py</button>' +
       '<button class="btn-plain" data-dl="json">Download spec.json</button>' +
-      '<button class="btn-plain" data-dl="csv">Download the prices</button>' +
+      '<button class="btn-plain" data-dl="csv">Download data.csv</button>' +
       '<button class="btn-plain" data-dl="copy">Copy the Python</button></div>' +
       '<div class="fg-hint">If a download does not start, the text is below — select it and copy. ' +
-      "Exporting the prices alongside the code is what lets you check the two agree.</div>" +
+      "Download the data as well, and run <code>python strategy.py data.csv</code>. The numbers should be the ones on this page.</div>" +
       '<div class="code"><div class="code-h"><span class="lang">Python</span><span class="spacer"></span>' +
       "<span>reproduces this run</span></div><pre><code id=\"fgPy\">" + esc(py) + "</code></pre></div>" +
       '<details class="fg-more"><summary>The specification</summary><div class="code"><pre><code>' + esc(spec) + "</code></pre></div></details>" +
@@ -3954,7 +4030,7 @@
     { k: "costs", t: "Set the <b>spread to zero</b>, run, then put it back.", d: "Compare the two. On a fast signal the difference is the whole strategy." },
     { k: "boot", t: "Run the <b>bootstrap</b>.", d: "The history you tested is one draw. Look at the fifth percentile and ask whether you could hold on through it." },
     { k: "own", t: "Write your own expression.", d: "Change one operator in the box, or paste an alpha from Volume 22. Nothing here is a black box: every built-in strategy is a line of the same language." },
-    { k: "export", t: "<b>Export</b> the Python and the prices.", d: "Run it outside the browser and check the numbers agree. A result you cannot reproduce elsewhere is not a result." }
+    { k: "export", t: "<b>Export</b> the Python and the data.", d: "Run it outside the browser and check the numbers agree. A result you cannot reproduce elsewhere is not a result." }
   ];
   function markGuide(k) {
     if (!state.guide[k]) { state.guide[k] = 1; save(); paintGuide(); }
@@ -4045,7 +4121,7 @@
     if (dl) {
       if (dl === "py") download("strategy.py", buildPython(), "text/x-python");
       else if (dl === "json") download("spec.json", JSON.stringify({ version: 1, trials: state.trials, cfg: cfg }, null, 2), "application/json");
-      else if (dl === "csv") download("prices.csv", buildDataCSV(), "text/csv");
+      else if (dl === "csv") download("data.csv", buildDataCSV(), "text/csv");
       else if (dl === "copy") {
         var code = $("#fgPy");
         if (code && navigator.clipboard) navigator.clipboard.writeText(code.textContent).then(function () { t.textContent = "Copied"; setTimeout(function () { t.textContent = "Copy the Python"; }, 1400); });

@@ -1,0 +1,36 @@
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Check that the page holds the current styles
+        run: python3 tools/inline-css.py --check
+
+      - name: Check that every script can be read
+        run: |
+          for file in sw.js assets/js/*.js; do
+            node --check "$file"
+          done
+
+      - name: Install the browser
+        run: |
+          pip install playwright pandas scipy
+          playwright install --with-deps chromium
+
+      - name: Compare The Forge with the Python that it exports
+        run: python3 tools/test_export.py
