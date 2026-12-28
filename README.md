@@ -1,51 +1,58 @@
-<div align="center">
+# LearneQuant
 
-# 📈 LearneQuant
+[![Checks](https://github.com/clmpnn/LearneQuant/actions/workflows/checks.yml/badge.svg)](https://github.com/clmpnn/LearneQuant/actions/workflows/checks.yml)
 
-### A free, browser-based quantitative finance study companion
+A free website that teaches quantitative finance: how trading ideas are built, tested
+and doubted. No account is needed, and it works offline.
 
-[![Live Demo](https://img.shields.io/badge/demo-live-brightgreen?style=for-the-badge&logo=googlechrome&logoColor=white)](https://clmpnn.github.io/LearneQuant/)
-[![GitHub Pages](https://img.shields.io/badge/hosted%20on-GitHub%20Pages-222?style=for-the-badge&logo=github)](https://pages.github.com/)
-[![License](https://img.shields.io/badge/license-MIT-blue?style=for-the-badge)](LICENSE)
+**Open it:** https://clmpnn.github.io/LearneQuant/
 
-[**🌐 Try LearneQuant →**](https://clmpnn.github.io/LearneQuant/)
+![The Forge after a run: return, volatility and worst loss of a trading rule, a warning not to believe it too soon, and charts of its value, its losses and its position.](screenshots/forge.png)
 
-</div>
+## What it does
 
----
+- 342 lessons in 50 stages. Every lesson is open from the start.
+- A practice trainer that creates new problems
+- A glossary with 227 terms, and calculators
+- The Forge: type a trading rule and see how it would have done, with costs included and
+  nine kinds of charts. It warns you when a good result is probably luck.
+- The Forge exports the rule as a Python script that gives the same numbers
+- Your progress is saved in your own browser. There is no server.
 
-## 📖 About
+## How it is built
 
-**LearneQuant** follows the same idea as [LearneJP](https://github.com/clmpnn/LearneJP) and [LearneCN](https://github.com/clmpnn/LearneCN): a free, staged, no-signup app for learning a hard subject — this time quantitative finance — through structured lessons and practice questions, in your browser.
+- Plain JavaScript, HTML and CSS, with no framework and no build step
+- A typed rule is never run as code. The Forge splits it into pieces, builds a tree of
+  operations and calculates that tree
+- A service worker keeps a copy, so it opens without internet
+- GitHub compares the site with the exported Python for 24 strategies on every push
 
-## ✨ Features
+If you have two minutes, these show the project best:
 
-- 🗺️ Staged learning path from fundamentals to advanced quant topics
-- 📝 Practice quizzes on core concepts (e.g. probability, statistics, pricing models, portfolio theory)
-- 🧠 Spaced repetition or progress tracking to reinforce what you've learned
-- ➕ Add-your-own-content support, matching the LearneJP / LearneCN pattern
+- [The comparison with the exported Python](tools/test_export.py)
+- [What that comparison found](docs/ENGINEERING.md#the-forge-and-its-python)
+- [How the site is built and measured](docs/ENGINEERING.md)
 
-## 🚀 Live Demo
+## Run it on your machine
 
-👉 **[clmpnn.github.io/LearneQuant](https://clmpnn.github.io/LearneQuant/)**
+    git clone https://github.com/clmpnn/LearneQuant.git
+    cd LearneQuant
+    python -m http.server 8000
 
-## 🛠️ Getting Started
+Then open http://localhost:8000.
 
-```bash
-git clone [https://github.com/clmpnn/LearneQuant.git](https://github.com/clmpnn/LearneQuant.git)
-cd LearneQuant
-# open index.html directly, or serve locally:
-python -m http.server 8000
-```
+## Known limits
 
-To publish your own fork: enable **Settings → Pages → Deploy from `main`, folder `/`**.
+- The whole course is one page, so it uses a lot of memory on phones.
+- The site is for learning. It is not financial advice.
 
-## 📄 License
+## Sources
 
-Released under the MIT License.
+The lessons were written with the text of 24 textbooks at hand, among them those by John
+Hull, Marcos López de Prado and Yves Hilpisch. The books are in copyright, and their text
+is not in this repository.
 
----
+## License
 
-<div align="center">
-Made with ❤️ for anyone learning quant finance, one lesson at a time.
-</div>
+Code: MIT, see [LICENSE](LICENSE). Lessons: CC BY 4.0, see
+[LICENSE-CONTENT.md](LICENSE-CONTENT.md). Neither covers the textbooks.
