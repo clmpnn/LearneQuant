@@ -32,7 +32,7 @@ program logic is MIT; a reuser may rely on whichever fits what they are taking.
 
 Neither licence covers the textbooks the course was written against. They are
 not in this repository and no right in them is granted here. See the *Source
-material* section of the [README](README.md).
+material* section of the [engineering notes](docs/ENGINEERING.md).
 
 ---
 
@@ -70,9 +70,9 @@ moral rights may limit how you use the material.
 
 A complete attribution looks like this:
 
-> *The Quant Curriculum* by Claudia, licensed under
+> *The Quant Curriculum* by Claudia Peranginangin, licensed under
 > [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
-> Source: <https://github.com/YOUR-USERNAME/LearneQuant>
+> Source: <https://github.com/clmpnn/LearneQuant>
 
 If you changed something, say so — "adapted from", "excerpted from",
 "translated from" — so a reader can tell your work from the original.

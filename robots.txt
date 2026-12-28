@@ -1,4 +1,4 @@
-# The Quant Curriculum
+# LearneQuant
 User-agent: *
 Allow: /
 

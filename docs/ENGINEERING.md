@@ -28,16 +28,6 @@ page was advertising a literal placeholder to crawlers and link previews.
 `.nojekyll` matters here: on a branch deploy Jekyll would otherwise process the
 tree and drop anything beginning with an underscore.
 
-### Switching to the Actions workflow instead
-
-`setup.ps1` (or `setup.sh`) writes `.github/workflows/deploy.yml` and, if this
-is not already a repository, initialises one. With **Settings → Pages → Source**
-set to **GitHub Actions**, that workflow re-stamps the URL, gives the service
-worker a per-commit cache id, and refuses to publish if `.nojekyll` has gone
-missing, if any JavaScript fails to parse, or if `index.html` points at an asset
-that is not in the repository. Its URL substitution is a harmless no-op now that
-the real address is already in place.
-
 ### A custom domain
 
 Put the bare hostname in a `CNAME` file at the root, push, and set the same
@@ -58,20 +48,21 @@ assets/css/                the editable source for those stylesheets
   04-touch.css             phone-only fixes, all behind (pointer: coarse)
 assets/js/                 the runtime, split by what it does
   00-trainer-loader.js     defers the practice engine off the critical path
+  05-scroll-a11y.js        makes sideways-scrolling regions keyboard-usable
+  06-math.js               draws the shared parts of the formulas
   10-dialog.js             the ask-and-tell dialog layer
   20-search-index.js       the search index
   21-reference.js          reference runtime
   22-reference-data.js     glossary and retrieval cards
   23-reference-ui.js       study system, calculators, The Forge
-  30-spine.js              the 368-lesson spine
+  30-spine.js              the lessons, in order
   31-route-data.js         route data
   32-course.js             the ordered course
   33-lessons.js            lesson layer
   40-interface.js          route interface, lessons, iOS fixes, downloads
-  05-scroll-a11y.js        makes sideways-scrolling regions keyboard-usable
   90-trainer.js            the practice engine — loaded on demand
 tools/inline-css.py        pushes assets/css into index.html
-setup.ps1 / setup.sh       one-time: writes the workflow, inits the repo
+tools/test_export.py       compares The Forge with the Python it exports
 LICENSE                    MIT, for the code
 LICENSE-CONTENT.md         CC BY 4.0, for the course material
 sw.js                      service worker: instant repeat visits, full offline
@@ -108,7 +99,7 @@ Pages does — throttled to 1.6 Mbps with 150 ms of latency:
 | Transferred | 2,199 KB | **1,696 KB** | −23% |
 | Blocking scripts | 81 inline | **0** | |
 | Second visit | full download | **670 ms**, from disk | |
-| With no connection | impossible | **1.5 s**, all 368 lessons | |
+| With no connection | impossible | **1.5 s**, every lesson | |
 
 The rendered result is unchanged: a pixel diff of all three views, at desktop
 and phone widths, comes back at zero differing pixels out of 1,296,000.
@@ -122,8 +113,8 @@ measured: it costs a render-blocking round trip and pushed first paint out to
 648 ms. Inlining them beats even the original file, because the two
 stylesheets that used to sit at the end of the body now arrive before the
 first paint instead of restyling after it. `assets/css/` stays the editable
-source and `tools/inline-css.py` puts it into `index.html`; CI fails the
-build if the two have drifted apart.
+source and `tools/inline-css.py` puts it into `index.html`; a check on GitHub
+fails if the two have drifted apart.
 
 **The practice engine loads when you reach for it.** `90-trainer.js` is
 1.6 MB — more than everything else put together, and not needed to read a
@@ -148,8 +139,7 @@ GitHub Pages gzips everything on the way out, which takes the whole site from
 The document arrived with a good deal of phone work already in it — safe-area
 insets on the floating chrome, 16px form fields so iOS does not zoom when one
 takes focus, `:hover` styling neutralised under `(hover: none)`,
-`content-visibility` with measured intrinsic sizes on all 53 volumes and 368
-lessons. An audit across eight device profiles, 320 px to 768 px, portrait and
+`content-visibility` with measured intrinsic sizes on every volume and lesson. An audit across eight device profiles, 320 px to 768 px, portrait and
 landscape, found three things it had missed.
 
 **212 tables, 89 of them wider than the screen.** Some reached 1002 px on a
@@ -221,8 +211,9 @@ python3 tools/inline-css.py
 ```
 
 to push the change into `index.html`, and commit both. `--check` reports
-whether they are in sync without writing anything; CI runs exactly that and
-refuses to deploy if they have drifted.
+whether they are in sync without writing anything, and GitHub runs exactly that
+on every push. Change `VERSION` in `sw.js` as well, so that returning visitors get
+the new files at once.
 
 If you change anything while a service worker is registered, hard-reload once
 (<kbd>Shift</kbd> + reload) or tick *Update on reload* in the browser's
@@ -232,12 +223,30 @@ Application panel.
 
 ## Source material
 
-This repository deliberately does **not** contain `24 Quant Books.md`, the
-27 MB of extracted textbook text the course was written against. Those books
-— Hull, López de Prado, Hilpisch and the rest — are in copyright, and
-republishing their body text is not something a public repository can do.
-`.gitignore` excludes the file so it cannot be committed by accident. It is
-still on disk next to this folder; it just never travels.
+The course was written with the text of 24 textbooks at hand, among them those by John
+Hull, Marcos López de Prado and Yves Hilpisch. They are in copyright, so their text is not
+in this repository, `.gitignore` keeps it out, and no licence here covers it.
+
+---
+
+## The Forge and its Python
+
+The Forge exports a strategy as a Python script, and promises the same numbers. A
+comparison in December 2026 showed that this was true for 11 of 24 strategies:
+
+- The script had no stop-loss at all.
+- On the site, a stop-loss let the position back in on the next day.
+- Two built-in strategies used functions that the script did not have.
+- Tables with and without asset names did not line up, so three strategies with many
+  assets came out as zero.
+- The price file held only closing prices, but some rules also read the open, the high,
+  the low or the volume.
+- `ts_rank`, `decay_linear` and `rank` gave slightly different values.
+- In a window that hardly moves, a z-score was built from rounding noise.
+
+`tools/test_export.py` sets up every strategy in a real browser, runs the exported script
+and compares the results. All 24 agree to five decimals, and GitHub checks it on every
+push.
 
 ---
 
@@ -319,8 +328,8 @@ means shrinking the document, and there are only really three ways:
 ## Browser support
 
 Tested in two engines: Chromium 141, and WebKitGTK 2.52 — the same WebCore and
-JavaScriptCore that Safari is built on. Both render the same structure: 53
-volumes, 368 lessons, 212 tables, 1,421 CSS rules, no horizontal overflow.
+JavaScriptCore that Safari is built on. Both render the same structure, with
+no horizontal overflow.
 What differs between them is font metrics, not layout.
 
 Full fidelity needs roughly **Safari 16 / iOS 16, Chrome 105, Firefox 121**.
@@ -348,7 +357,7 @@ Open for public use, under two licences that split along the obvious seam.
 | | licence | |
 |---|---|---|
 | **Code** — `assets/js/`, `sw.js`, `tools/` | [MIT](LICENSE) | use, modify, sell, no strings beyond keeping the notice |
-| **Course material** — the 368 lessons, the reference text, the data banks, the design | [CC BY 4.0](LICENSE-CONTENT.md) | share and adapt, commercially too, as long as you credit it |
+| **Course material** — the 342 lessons, the reference text, the data banks, the design | [CC BY 4.0](LICENSE-CONTENT.md) | share and adapt, commercially too, as long as you credit it |
 
 Where one file holds both — `index.html` and the trainer banks do — the prose
 is CC BY 4.0 and the program logic is MIT, and a reuser may rely on whichever
@@ -356,17 +365,13 @@ fits what they are taking.
 
 Credit looks like this:
 
-> *The Quant Curriculum* by Claudia, licensed under
+> *The Quant Curriculum* by Claudia Peranginangin, licensed under
 > [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
-> Source: `https://github.com/YOUR-USERNAME/LearneQuant`
+> Source: <https://github.com/clmpnn/LearneQuant>
 
 The page declares it in machine-readable form too, through
 `<link rel="license">` and the `license` field of its `schema.org` `Course`
 block, so a crawler or a reuse tool can pick it up without reading this file.
-
-Two small things worth doing before you push: put your own name or GitHub
-handle in place of *Claudia* in `LICENSE` and `LICENSE-CONTENT.md`, and fill in
-the real repository URL in the attribution examples.
 
 Neither licence reaches the textbooks the course was written against — see
 *Source material* above. Nothing here grants any right in them.

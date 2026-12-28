@@ -16,9 +16,8 @@
                   This is what keeps the site correct even when it is served
                   straight from a branch with no build step to bump VERSION.
    ========================================================================== */
-const VERSION = "__BUILD_ID__";
-const FALLBACK_VERSION = "06c8918717ec";
-const TAG = "quant-" + (VERSION.indexOf("__") === 0 ? FALLBACK_VERSION : VERSION);
+const VERSION = "2026-12-28";        // change it with every release
+const TAG = "quant-" + VERSION;
 const SHELL_CACHE = TAG + "-shell";
 const RUNTIME     = TAG + "-runtime";
 

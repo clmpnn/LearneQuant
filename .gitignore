@@ -18,9 +18,6 @@ _books/
 # The pre-split original, kept locally for reference
 The-Quant-Curriculum.html
 
-# Transport for the unmarked images; setup.ps1 unpacks and deletes it
-icons-original.zip
-
 # Tooling and editors
 node_modules/
 .venv/
