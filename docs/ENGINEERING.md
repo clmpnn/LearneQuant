@@ -356,8 +356,8 @@ Open for public use, under two licences that split along the obvious seam.
 
 | | licence | |
 |---|---|---|
-| **Code** — `assets/js/`, `sw.js`, `tools/` | [MIT](LICENSE) | use, modify, sell, no strings beyond keeping the notice |
-| **Course material** — the 342 lessons, the reference text, the data banks, the design | [CC BY 4.0](LICENSE-CONTENT.md) | share and adapt, commercially too, as long as you credit it |
+| **Code** — `assets/js/`, `sw.js`, `tools/` | [MIT](../LICENSE) | use, modify, sell, no strings beyond keeping the notice |
+| **Course material** — the 342 lessons, the reference text, the data banks, the design | [CC BY 4.0](../LICENSE-CONTENT.md) | share and adapt, commercially too, as long as you credit it |
 
 Where one file holds both — `index.html` and the trainer banks do — the prose
 is CC BY 4.0 and the program logic is MIT, and a reuser may rely on whichever
